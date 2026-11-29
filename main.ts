@@ -29,6 +29,65 @@ cpSync(join(here, 'app'), join(out, 'app'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
+// ---- pre-flight sanity pass (added for the Hearth Budget entry) ----
+// Before I let the vendored dossier writer loose on the output folder, I want
+// one quick, honest look at what is actually being handed in. The starter
+// copied app/ blindly; if index.html went missing during an edit, the first
+// anyone would hear about it is a scorer refusal. So: walk the copied tree,
+// count files and bytes, make sure the entry page is really there, leave a
+// tiny build-info.json next to dossier.json for humans, and print a single
+// summary line. Nothing here changes what buildDossier sees or writes.
+
+type PreflightFacts = {
+  fileCount: number;
+  totalBytes: number;
+  shotNames: string[];
+};
+
+function gatherPreflightFacts(appDir: string, shotsDir: string): PreflightFacts {
+  // Plain recursive walk, deliberately written differently from the refusal
+  // checker further down: I only need totals here, not per-file complaints.
+  let fileCount = 0;
+  let totalBytes = 0;
+  const pending: string[] = [appDir];
+  while (pending.length > 0) {
+    const current = pending.pop() as string;
+    for (const item of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, item.name);
+      if (item.isDirectory()) {
+        pending.push(full);
+      } else if (item.isFile()) {
+        fileCount += 1;
+        totalBytes += lstatSync(full).size;
+      }
+    }
+  }
+  let shotNames: string[] = [];
+  if (existsSync(shotsDir)) {
+    shotNames = readdirSync(shotsDir)
+      .filter((name) => !name.startsWith('.'))
+      .sort();
+  }
+  return { fileCount, totalBytes, shotNames };
+}
+
+const copiedAppDir = join(out, 'app');
+if (!existsSync(join(copiedAppDir, 'index.html'))) {
+  console.error('pre-flight: app/index.html is missing from the copied site — refusing to continue');
+  process.exit(1);
+}
+const facts = gatherPreflightFacts(copiedAppDir, join(out, 'screenshots'));
+const buildInfo = {
+  generated_at: new Date().toISOString(),
+  app_file_count: facts.fileCount,
+  app_total_bytes: facts.totalBytes,
+  screenshots: facts.shotNames,
+};
+writeFileSync(join(out, 'build-info.json'), `${JSON.stringify(buildInfo, null, 2)}\n`);
+console.log(
+  `pre-flight: ${facts.fileCount} app files, ${facts.totalBytes} bytes, ${facts.shotNames.length} screenshot(s): ${facts.shotNames.join(', ') || 'none'}`,
+);
+
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files and directories in app/ or
 // 16 MiB of app files: app/ counts beside /output's own 1000-entry cap, its screenshots/ and dossier.json).
